@@ -17,7 +17,8 @@ import { open, type SealedSecret } from "@/lib/secret-box";
  * Configuration, first match wins:
  *   1. /admin → 大模型设置, stored in `app_settings` (API key sealed with SETTINGS_SECRET)
  *   2. env: ZAI_BASE_URL + ZAI_API_KEY, AI_MODEL (default glm-4.6),
- *      AI_FALLBACK_MODEL (optional, see `chatFallbackModel`),
+ *      AI_FALLBACK_MODEL (optional, see `chatFallback`) with AI_FALLBACK_BASE_URL +
+ *      AI_FALLBACK_API_KEY when it lives on another platform,
  *      AI_VISION_MODEL (glm-4.5v, used by scripts/parse.ts),
  *      AI_EMBEDDING_MODEL (embedding-3, 1024 dims, see EMBEDDING_DIMENSIONS)
  *   3. development only: a `.z-ai-config` file ({ baseUrl, apiKey, chatId?, userId?, token? })
@@ -26,18 +27,28 @@ import { open, type SealedSecret } from "@/lib/secret-box";
 
 export type AIConfigSource = "database" | "env" | "file";
 
-export type AIConfig = {
-  source: AIConfigSource;
+/** Where a model is called: OpenAI-compatible base URL, key, and ZAI gateway headers. */
+export type ModelEndpoint = {
   baseUrl: string;
   apiKey: string;
-  chatModel: string;
-  /** Takes over text calls when `chatModel` fails twice in a row; "" = none. */
-  chatFallbackModel: string;
-  visionModel: string;
-  embeddingModel: string;
   chatId?: string;
   userId?: string;
   token?: string;
+};
+
+/** The 讲解备用模型: takes over text calls when `chatModel` fails twice in a row. */
+export type FallbackModel = ModelEndpoint & {
+  model: string;
+  /** Has its own 接口地址 and key (another platform) rather than sharing the main ones. */
+  separate: boolean;
+};
+
+export type AIConfig = ModelEndpoint & {
+  source: AIConfigSource;
+  chatModel: string;
+  chatFallback: FallbackModel | null;
+  visionModel: string;
+  embeddingModel: string;
 };
 
 /** Shape of the `ai_settings` row. */
@@ -47,15 +58,19 @@ export type StoredAISettings = {
   /** Last 4 characters, so the admin page can show which key is saved without decrypting it. */
   apiKeyHint: string;
   chatModel: string;
-  /** Missing in rows saved before the fallback existed. */
+  /** The fields below are missing in rows saved before the fallback existed. "" = none. */
   chatFallbackModel?: string;
+  /** "" = same 接口地址 and key as the main model. */
+  chatFallbackBaseUrl?: string;
+  /** Only with a `chatFallbackBaseUrl`. */
+  chatFallbackApiKey?: SealedSecret;
+  chatFallbackApiKeyHint?: string;
   visionModel: string;
   embeddingModel: string;
 };
 
 export const envModels = () => ({
   chatModel: process.env.AI_MODEL ?? "glm-4.6",
-  chatFallbackModel: process.env.AI_FALLBACK_MODEL ?? "",
   visionModel: process.env.AI_VISION_MODEL ?? "glm-4.5v",
   embeddingModel: process.env.AI_EMBEDDING_MODEL ?? "embedding-3",
 });
@@ -66,9 +81,37 @@ export async function readStoredAISettings(): Promise<{ value: StoredAISettings;
   return row ? { value: row.value as StoredAISettings, updatedAt: row.updatedAt } : null;
 }
 
+/**
+ * The fallback as configured: no model → none; no own base URL → the main endpoint.
+ * A fallback on another platform without a key is treated as not configured.
+ */
+export function resolveFallback(
+  main: ModelEndpoint,
+  model: string | undefined,
+  own: { baseUrl?: string; apiKey?: string },
+): FallbackModel | null {
+  const name = model?.trim();
+  if (!name) return null;
+  const baseUrl = own.baseUrl?.trim().replace(/\/$/, "");
+  if (!baseUrl) {
+    const { apiKey, chatId, userId, token } = main;
+    return { baseUrl: main.baseUrl, apiKey, chatId, userId, token, model: name, separate: false };
+  }
+  if (!own.apiKey) return null;
+  return { baseUrl, apiKey: own.apiKey, model: name, separate: true };
+}
+
 function loadEnvOrFileConfig(): AIConfig | null {
+  const withFallback = (c: Omit<AIConfig, "chatFallback">): AIConfig => ({
+    ...c,
+    chatFallback: resolveFallback(c, process.env.AI_FALLBACK_MODEL, {
+      baseUrl: process.env.AI_FALLBACK_BASE_URL,
+      apiKey: process.env.AI_FALLBACK_API_KEY,
+    }),
+  });
+
   if (process.env.ZAI_BASE_URL && process.env.ZAI_API_KEY) {
-    return {
+    return withFallback({
       source: "env",
       baseUrl: process.env.ZAI_BASE_URL,
       apiKey: process.env.ZAI_API_KEY,
@@ -76,14 +119,15 @@ function loadEnvOrFileConfig(): AIConfig | null {
       chatId: process.env.ZAI_CHAT_ID,
       userId: process.env.ZAI_USER_ID,
       token: process.env.ZAI_TOKEN,
-    };
+    });
   }
   // Local convenience only — in production everything comes from the admin page or env vars.
   if (process.env.NODE_ENV !== "production") {
     for (const file of [path.join(process.cwd(), ".z-ai-config"), path.join(homedir(), ".z-ai-config")]) {
       try {
-        const c = JSON.parse(readFileSync(/*turbopackIgnore: true*/ file, "utf8")) as Omit<AIConfig, "source">;
-        if (c.baseUrl && c.apiKey) return { ...envModels(), ...c, source: "file" };
+        const c = JSON.parse(readFileSync(/*turbopackIgnore: true*/ file, "utf8")) as ModelEndpoint &
+          Partial<ReturnType<typeof envModels>>;
+        if (c.baseUrl && c.apiKey) return withFallback({ ...envModels(), ...c, source: "file" });
       } catch {
         // missing or malformed file
       }
@@ -99,16 +143,19 @@ function loadEnvOrFileConfig(): AIConfig | null {
 export async function loadAIConfig(): Promise<AIConfig | null> {
   const stored = await readStoredAISettings();
   if (stored) {
-    const { baseUrl, apiKey, chatModel, chatFallbackModel = "", visionModel, embeddingModel } = stored.value;
+    const v = stored.value;
     try {
+      const main = { baseUrl: v.baseUrl, apiKey: open(v.apiKey) };
       return {
         source: "database",
-        baseUrl,
-        apiKey: open(apiKey),
-        chatModel,
-        chatFallbackModel,
-        visionModel,
-        embeddingModel,
+        ...main,
+        chatModel: v.chatModel,
+        chatFallback: resolveFallback(main, v.chatFallbackModel, {
+          baseUrl: v.chatFallbackBaseUrl,
+          apiKey: v.chatFallbackApiKey && open(v.chatFallbackApiKey),
+        }),
+        visionModel: v.visionModel,
+        embeddingModel: v.embeddingModel,
       };
     } catch {
       throw new Error("后台保存的 API key 无法解密：请检查 SETTINGS_SECRET 是否与保存时一致");
@@ -138,7 +185,7 @@ function thinkingOff(baseUrl: string): Record<string, unknown> | undefined {
   return undefined;
 }
 
-function clientOptions(c: Pick<AIConfig, "baseUrl" | "apiKey" | "chatId" | "userId" | "token">) {
+function clientOptions(c: ModelEndpoint) {
   // Same headers the ZAI SDK sends, so ZAI-hosted gateways keep working.
   const defaultHeaders: Record<string, string> = { "X-Z-AI-From": "Z" };
   if (c.chatId) defaultHeaders["X-Chat-Id"] = c.chatId;
@@ -148,7 +195,7 @@ function clientOptions(c: Pick<AIConfig, "baseUrl" | "apiKey" | "chatId" | "user
 }
 
 export function buildChatModel(
-  c: Pick<AIConfig, "baseUrl" | "apiKey" | "chatId" | "userId" | "token">,
+  c: ModelEndpoint,
   model: string,
   opts: { temperature?: number; maxTokens?: number; timeout?: number; maxRetries?: number } = {},
 ) {
@@ -177,10 +224,22 @@ export const ATTEMPTS_PER_MODEL = 2;
 const FIRST_CHUNK_TIMEOUT_MS = 20_000;
 const RETRY_DELAY_MS = 500;
 
-/** The 讲解模型 followed by the 讲解备用模型, if one is set (and differs). */
-function textModelNames(c: AIConfig) {
-  const fallback = c.chatFallbackModel.trim();
-  return fallback && fallback !== c.chatModel ? [c.chatModel, fallback] : [c.chatModel];
+type TextModel = { endpoint: ModelEndpoint; name: string; label: string };
+
+const host = (url: string) => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+};
+
+/** The 讲解模型 followed by the 讲解备用模型, if one is set (and isn't the very same model). */
+function textModels(c: AIConfig): TextModel[] {
+  const main = { endpoint: c, name: c.chatModel, label: c.chatModel };
+  const f = c.chatFallback;
+  if (!f || (f.model === c.chatModel && f.baseUrl === c.baseUrl)) return [main];
+  return [main, { endpoint: f, name: f.model, label: f.separate ? `${f.model}（${host(f.baseUrl)}）` : f.model }];
 }
 
 /**
@@ -189,9 +248,9 @@ function textModelNames(c: AIConfig) {
  */
 export async function getTextModel(opts: ModelOpts = {}): Promise<Runnable<BaseLanguageModelInput, AIMessageChunk>> {
   const c = await requireConfig();
-  const [main, fallback] = textModelNames(c);
-  if (!fallback) return buildChatModel(c, main, opts);
-  const build = (name: string) => buildChatModel(c, name, { ...opts, maxRetries: ATTEMPTS_PER_MODEL - 1 });
+  const [main, fallback] = textModels(c);
+  if (!fallback) return buildChatModel(c, main.name, opts);
+  const build = (m: TextModel) => buildChatModel(m.endpoint, m.name, { ...opts, maxRetries: ATTEMPTS_PER_MODEL - 1 });
   return build(main).withFallbacks([build(fallback)]);
 }
 
@@ -228,10 +287,14 @@ export async function streamTextModel(
   opts: ModelOpts & { signal?: AbortSignal } = {},
 ): Promise<{ model: string; usedFallback: boolean; stream: AsyncIterable<AIMessageChunk> }> {
   const c = await requireConfig();
-  const names = textModelNames(c);
+  const models = textModels(c);
   let lastError: unknown;
-  for (const [i, name] of names.entries()) {
-    const model = buildChatModel(c, name, { temperature: opts.temperature, maxTokens: opts.maxTokens, maxRetries: 0 });
+  for (const [i, { endpoint, name, label }] of models.entries()) {
+    const model = buildChatModel(endpoint, name, {
+      temperature: opts.temperature,
+      maxTokens: opts.maxTokens,
+      maxRetries: 0,
+    });
     for (let attempt = 1; attempt <= ATTEMPTS_PER_MODEL; attempt++) {
       opts.signal?.throwIfAborted();
       const timeout = new AbortController();
@@ -244,18 +307,21 @@ export async function streamTextModel(
         const iterator = (await model.stream(messages, { signal }))[Symbol.asyncIterator]();
         const first = await iterator.next();
         clearTimeout(timer);
-        if (i > 0) console.warn(`讲解模型 ${c.chatModel} 不可用，已改用备用模型 ${name}`);
+        if (i > 0) console.warn(`讲解模型 ${c.chatModel} 不可用，已改用备用模型 ${label}`);
         return { model: name, usedFallback: i > 0, stream: prepend(first, iterator) };
       } catch (err) {
         clearTimeout(timer);
         if (opts.signal?.aborted) throw err;
         lastError = timeout.signal.aborted ? timeout.signal.reason : err;
-        console.warn(`模型 ${name} 第 ${attempt} 次调用失败：${errorText(lastError)}`);
+        console.warn(`模型 ${label} 第 ${attempt} 次调用失败：${errorText(lastError)}`);
         if (attempt < ATTEMPTS_PER_MODEL) await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
       }
     }
   }
-  throw new ModelUnavailableError(names, errorText(lastError));
+  throw new ModelUnavailableError(
+    models.map((m) => m.label),
+    errorText(lastError),
+  );
 }
 
 export async function getEmbeddings(dimensions: number) {

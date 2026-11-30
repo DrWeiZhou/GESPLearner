@@ -9,6 +9,8 @@ const Body = z.object({
   apiKey: z.string().max(500).optional(),
   chatModel: z.string().trim().min(1).max(100),
   chatFallbackModel: z.string().trim().max(100).optional(),
+  chatFallbackBaseUrl: z.string().trim().max(300).optional(),
+  chatFallbackApiKey: z.string().max(500).optional(),
 });
 
 /** Admin only: send one tiny completion per text model with the form's values before saving them. */

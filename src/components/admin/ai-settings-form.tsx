@@ -29,6 +29,8 @@ export function AISettingsForm({ settings }: { settings: AISettingsView }) {
     apiKey: "",
     chatModel: settings.chatModel,
     chatFallbackModel: settings.chatFallbackModel,
+    chatFallbackBaseUrl: settings.chatFallbackBaseUrl,
+    chatFallbackApiKey: "",
     visionModel: settings.visionModel,
     embeddingModel: settings.embeddingModel,
   });
@@ -51,7 +53,12 @@ export function AISettingsForm({ settings }: { settings: AISettingsView }) {
     if (!/^https?:\/\/\S+$/.test(form.baseUrl.trim())) return toast.error("请填写以 http(s):// 开头的接口地址"), false;
     if (![form.chatModel, form.visionModel, form.embeddingModel].every((m) => /^\S+$/.test(m.trim())))
       return toast.error("模型名不能为空或包含空格"), false;
-    if (/\s/.test(form.chatFallbackModel.trim())) return toast.error("模型名不能包含空格"), false;
+    const fallbackModel = form.chatFallbackModel.trim();
+    const fallbackBaseUrl = form.chatFallbackBaseUrl.trim();
+    if (/\s/.test(fallbackModel)) return toast.error("模型名不能包含空格"), false;
+    if (fallbackBaseUrl && !fallbackModel) return toast.error("填写了备用接口地址，请同时填写备用模型名"), false;
+    if (fallbackBaseUrl && !/^https?:\/\/\S+$/.test(fallbackBaseUrl))
+      return toast.error("备用接口地址需以 http(s):// 开头"), false;
     return true;
   };
 
@@ -63,20 +70,27 @@ export function AISettingsForm({ settings }: { settings: AISettingsView }) {
         apiKey: form.apiKey || undefined,
         chatModel: form.chatModel,
         chatFallbackModel: form.chatFallbackModel || undefined,
+        chatFallbackBaseUrl: form.chatFallbackBaseUrl || undefined,
+        chatFallbackApiKey: form.chatFallbackApiKey || undefined,
       });
       const [main, fallback] = results;
       const line = (label: string, r: AITestResult) =>
-        r.ok ? `${label}正常（${r.latencyMs} ms）：回复「${r.reply || "（空）"}」` : `${label}失败：${r.reply}`;
+        r.ok ? `${label}正常（${r.latencyMs} ms）：回复「${r.reply || "（空）"}」` : `${label}：${r.reply}`;
       const description = fallback ? line("备用模型", fallback) : undefined;
-      if (main.ok && (!fallback || fallback.ok)) toast.success(line("讲解模型", main), { description });
-      else toast.warning(line("讲解模型", main), { description });
+      if (!main.ok) toast.error(line("讲解模型", main), { description });
+      else if (fallback && !fallback.ok) toast.warning(line("讲解模型", main), { description });
+      else toast.success(line("讲解模型", main), { description });
     });
 
   const save = () =>
     valid() &&
     run("save", async () => {
-      await postJSON("/api/settings/ai", { ...form, apiKey: form.apiKey || undefined });
-      setForm((f) => ({ ...f, apiKey: "" }));
+      await postJSON("/api/settings/ai", {
+        ...form,
+        apiKey: form.apiKey || undefined,
+        chatFallbackApiKey: form.chatFallbackApiKey || undefined,
+      });
+      setForm((f) => ({ ...f, apiKey: "", chatFallbackApiKey: "" }));
       toast.success("已保存，立即生效");
       router.refresh();
     });
@@ -93,6 +107,12 @@ export function AISettingsForm({ settings }: { settings: AISettingsView }) {
   const keyPlaceholder = settings.apiKeyHint
     ? `当前 ••••${settings.apiKeyHint}，留空则不修改`
     : "sk-… / 智谱 API key";
+  const fallbackElsewhere = form.chatFallbackBaseUrl.trim() !== "";
+  const fallbackKeyPlaceholder = !fallbackElsewhere
+    ? "接口地址留空时沿用上面的 API key"
+    : settings.chatFallbackApiKeyHint
+      ? `当前 ••••${settings.chatFallbackApiKeyHint}，留空则不修改`
+      : "备用平台的 API key";
 
   return (
     <Card>
@@ -152,21 +172,10 @@ export function AISettingsForm({ settings }: { settings: AISettingsView }) {
             <Input id="ai-chat" value={form.chatModel} onChange={set("chatModel")} spellCheck={false} />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="ai-chat-fallback">讲解备用模型（可选）</Label>
-            <Input
-              id="ai-chat-fallback"
-              value={form.chatFallbackModel}
-              onChange={set("chatFallbackModel")}
-              placeholder="留空则不启用"
-              spellCheck={false}
-            />
-            <p className="text-xs text-muted-foreground">讲解模型连续 2 次没回复时自动改用这个模型。</p>
-          </div>
-          <div className="space-y-1.5">
             <Label htmlFor="ai-vision">视觉模型（解析试卷）</Label>
             <Input id="ai-vision" value={form.visionModel} onChange={set("visionModel")} spellCheck={false} />
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 sm:col-span-2">
             <Label htmlFor="ai-embedding">向量模型</Label>
             <Input id="ai-embedding" value={form.embeddingModel} onChange={set("embeddingModel")} spellCheck={false} />
             <p className="text-xs text-muted-foreground">
@@ -174,6 +183,49 @@ export function AISettingsForm({ settings }: { settings: AISettingsView }) {
             </p>
           </div>
         </div>
+
+        <fieldset className="space-y-3 rounded-lg border p-4">
+          <legend className="px-1 text-sm font-medium">讲解备用模型（可选）</legend>
+          <p className="text-xs text-muted-foreground">
+            讲解模型连续 2 次没回复时自动改用备用模型。可以是另一个平台的模型：填它的接口地址和 API
+            key；接口地址留空则与上面的平台相同。模型名留空则不启用。
+          </p>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="ai-fallback-model">模型名</Label>
+              <Input
+                id="ai-fallback-model"
+                value={form.chatFallbackModel}
+                onChange={set("chatFallbackModel")}
+                placeholder="留空则不启用"
+                spellCheck={false}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="ai-fallback-base-url">接口地址</Label>
+              <Input
+                id="ai-fallback-base-url"
+                value={form.chatFallbackBaseUrl}
+                onChange={set("chatFallbackBaseUrl")}
+                placeholder="留空则与上面相同"
+                spellCheck={false}
+              />
+            </div>
+            <div className="space-y-1.5 sm:col-span-2">
+              <Label htmlFor="ai-fallback-key">API key</Label>
+              <Input
+                id="ai-fallback-key"
+                type="password"
+                value={form.chatFallbackApiKey}
+                onChange={set("chatFallbackApiKey")}
+                placeholder={fallbackKeyPlaceholder}
+                disabled={!fallbackElsewhere}
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </div>
+          </div>
+        </fieldset>
 
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" onClick={test} disabled={busy !== null}>
