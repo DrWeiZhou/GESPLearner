@@ -1,6 +1,6 @@
 import "server-only";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
-import { getChatModel } from "@/lib/ai/model";
+import { getTextModel } from "@/lib/ai/model";
 import { extractPagesText } from "@/lib/papers/pdf";
 import { extractJSON, repairBackslashes } from "@/lib/papers/parse";
 import { LEVEL_NAMES } from "@/lib/schema/paper";
@@ -90,7 +90,7 @@ export async function parseSyllabusLevel(
     .map((t, i) => `===== 第 ${section.from + i} 页 =====\n${t}`)
     .join("\n\n");
 
-  const model = await getChatModel({ temperature: 0, maxTokens: 4096 });
+  const model = await getTextModel({ temperature: 0, maxTokens: 4096 });
   const res = await model.invoke([
     new SystemMessage(SYSTEM),
     new HumanMessage(

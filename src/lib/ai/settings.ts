@@ -20,6 +20,7 @@ export type AISettingsView = {
   baseUrl: string;
   apiKeyHint: string | null;
   chatModel: string;
+  chatFallbackModel: string;
   visionModel: string;
   embeddingModel: string;
   updatedAt: string | null;
@@ -34,6 +35,7 @@ export type AISettingsInput = {
   /** Blank keeps the saved key. */
   apiKey?: string;
   chatModel: string;
+  chatFallbackModel: string;
   visionModel: string;
   embeddingModel: string;
 };
@@ -50,7 +52,7 @@ export async function getAISettingsView(): Promise<AISettingsView> {
   const base = { saveBlockedReason: saveBlockedReason(), error: null, updatedAt: null };
   const stored = await readStoredAISettings();
   if (stored) {
-    const { baseUrl, apiKeyHint, chatModel, visionModel, embeddingModel } = stored.value;
+    const { baseUrl, apiKeyHint, chatModel, chatFallbackModel = "", visionModel, embeddingModel } = stored.value;
     let error: string | null = null;
     try {
       await loadAIConfig();
@@ -63,6 +65,7 @@ export async function getAISettingsView(): Promise<AISettingsView> {
       baseUrl,
       apiKeyHint,
       chatModel,
+      chatFallbackModel,
       visionModel,
       embeddingModel,
       updatedAt: stored.updatedAt.toISOString(),
@@ -71,8 +74,17 @@ export async function getAISettingsView(): Promise<AISettingsView> {
   }
   const c = await loadAIConfig();
   if (c) {
-    const { baseUrl, apiKey, chatModel, visionModel, embeddingModel, source } = c;
-    return { ...base, source, baseUrl, apiKeyHint: hint(apiKey), chatModel, visionModel, embeddingModel };
+    const { baseUrl, apiKey, chatModel, chatFallbackModel, visionModel, embeddingModel, source } = c;
+    return {
+      ...base,
+      source,
+      baseUrl,
+      apiKeyHint: hint(apiKey),
+      chatModel,
+      chatFallbackModel,
+      visionModel,
+      embeddingModel,
+    };
   }
   return { ...base, source: "none", baseUrl: "", apiKeyHint: null, ...envModels() };
 }
@@ -94,6 +106,7 @@ export async function saveAISettings(input: AISettingsInput, adminId: string) {
   const value: StoredAISettings = {
     baseUrl: input.baseUrl.trim().replace(/\/$/, ""),
     chatModel: input.chatModel.trim(),
+    chatFallbackModel: input.chatFallbackModel.trim(),
     visionModel: input.visionModel.trim(),
     embeddingModel: input.embeddingModel.trim(),
     ...sealed,
@@ -110,11 +123,17 @@ export async function clearAISettings() {
   await getDb().delete(appSettings).where(eq(appSettings.key, AI_SETTINGS_KEY));
 }
 
+export type AITestResult = { model: string; ok: boolean; latencyMs: number; reply: string };
+
 /**
- * One tiny chat completion with the form's values. A blank key means "the key in
- * effect right now", so the admin can test a model change without re-typing it.
+ * One tiny chat completion per text model (讲解模型, and 讲解备用模型 if filled in)
+ * with the form's values. A blank key means "the key in effect right now", so the
+ * admin can test a model change without re-typing it. Fails only when the main
+ * model fails; a broken fallback is reported in the results.
  */
-export async function testAISettings(input: Pick<AISettingsInput, "baseUrl" | "apiKey" | "chatModel">) {
+export async function testAISettings(
+  input: Pick<AISettingsInput, "baseUrl" | "apiKey" | "chatModel"> & { chatFallbackModel?: string },
+): Promise<AITestResult[]> {
   let apiKey = input.apiKey?.trim();
   let extra = {};
   if (!apiKey) {
@@ -126,19 +145,28 @@ export async function testAISettings(input: Pick<AISettingsInput, "baseUrl" | "a
     extra = { chatId: current.chatId, userId: current.userId, token: current.token };
   }
 
-  const model = buildChatModel({ baseUrl: input.baseUrl.trim(), apiKey, ...extra }, input.chatModel.trim(), {
-    temperature: 0,
-    maxTokens: 16,
-    timeout: 20_000,
-  });
-  const started = Date.now();
-  try {
-    const res = await model.invoke([new HumanMessage("请只回复两个字母：OK")]);
-    return { latencyMs: Date.now() - started, reply: res.text.trim().slice(0, 60) };
-  } catch (err) {
-    // Provider errors are about the request (bad key, unknown model, wrong URL) — show them to the admin.
-    // LangChain appends a "Troubleshooting URL" paragraph; the first line is the provider's message.
-    const message = (err instanceof Error ? err.message : String(err)).split("\n")[0];
-    throw new HttpError(400, `连接失败：${message.slice(0, 300)}`);
-  }
+  const ping = async (name: string): Promise<AITestResult> => {
+    const model = buildChatModel({ baseUrl: input.baseUrl.trim(), apiKey, ...extra }, name, {
+      temperature: 0,
+      maxTokens: 16,
+      timeout: 12_000,
+      maxRetries: 0,
+    });
+    const started = Date.now();
+    try {
+      const res = await model.invoke([new HumanMessage("请只回复两个字母：OK")]);
+      return { model: name, ok: true, latencyMs: Date.now() - started, reply: res.text.trim().slice(0, 60) };
+    } catch (err) {
+      // Provider errors are about the request (bad key, unknown model, wrong URL) — show them to the admin.
+      // LangChain appends a "Troubleshooting URL" paragraph; the first line is the provider's message.
+      const message = (err instanceof Error ? err.message : String(err)).split("\n")[0];
+      return { model: name, ok: false, latencyMs: Date.now() - started, reply: message.slice(0, 300) };
+    }
+  };
+
+  const main = input.chatModel.trim();
+  const fallback = input.chatFallbackModel?.trim();
+  const results = await Promise.all([ping(main), ...(fallback && fallback !== main ? [ping(fallback)] : [])]);
+  if (!results.some((r) => r.ok)) throw new HttpError(400, `连接失败：${results[0].reply}`);
+  return results;
 }

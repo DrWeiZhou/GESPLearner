@@ -8,6 +8,8 @@ const Body = z.object({
   baseUrl: z.httpUrl().max(300),
   apiKey: z.string().max(500).optional(),
   chatModel: modelName,
+  /** Optional: blank = no fallback. */
+  chatFallbackModel: z.string().trim().max(100).regex(/^\S*$/, "模型名不能包含空格").default(""),
   visionModel: modelName,
   embeddingModel: modelName,
 });

@@ -14,7 +14,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
-import { getChatModel } from "../src/lib/ai/model";
+import { getTextModel } from "../src/lib/ai/model";
 import { normalizeOutput } from "../src/lib/judge";
 import { localRunner } from "../src/lib/judge/local";
 import { PaperSchema, questionId } from "../src/lib/schema/paper";
@@ -56,7 +56,7 @@ ${q.dataRange ? `数据范围：${q.dataRange}` : ""}
 样例输入：
 ${q.samples[0]?.input ?? ""}`;
 
-  const res = await (await getChatModel({ temperature: 0.2 })).invoke([new SystemMessage(SYSTEM), new HumanMessage(prompt)]);
+  const res = await (await getTextModel({ temperature: 0.2 })).invoke([new SystemMessage(SYSTEM), new HumanMessage(prompt)]);
   const generator = stripFence(res.text);
 
   // The generator reads its seed from stdin, so one compile + one run per seed.

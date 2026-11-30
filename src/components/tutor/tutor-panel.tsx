@@ -13,6 +13,17 @@ import { cn } from "@/lib/utils";
 
 const transport = new DefaultChatTransport({ api: "/api/tutor" });
 
+/** The transport puts the raw response body in `message`; our API answers `{ error }`. */
+function errorText(error: Error) {
+  try {
+    const parsed = JSON.parse(error.message) as { error?: unknown };
+    if (typeof parsed.error === "string" && parsed.error) return parsed.error;
+  } catch {
+    // not JSON, e.g. a network error
+  }
+  return error.message || "AI 讲解失败，请稍后重试";
+}
+
 const textOf = (m: UIMessage) =>
   m.parts.filter(isTextUIPart).map((p) => p.text).join("");
 
@@ -90,7 +101,7 @@ export function TutorPanel({
         )}
         {error && (
           <Alert variant="destructive">
-            <AlertDescription>{error.message || "AI 讲解失败，请稍后重试"}</AlertDescription>
+            <AlertDescription>{errorText(error)}</AlertDescription>
           </Alert>
         )}
         <div ref={bottomRef} />

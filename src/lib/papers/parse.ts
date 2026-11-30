@@ -1,6 +1,6 @@
 import "server-only";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
-import { getChatModel } from "@/lib/ai/model";
+import { getVisionModel } from "@/lib/ai/model";
 import { PaperSchema, type Paper, type QuestionType } from "@/lib/schema/paper";
 import type { SourcePaper } from "./official";
 import { extractPagesText, findTrueFalseTable, renderBand, renderPages } from "./pdf";
@@ -145,7 +145,7 @@ export async function readTrueFalseKey(pdf: Uint8Array): Promise<("T" | "F")[] |
   const table = await findTrueFalseTable(pdf);
   if (!table) return null;
   const image = await renderBand(pdf, table.page, table.top, table.bottom);
-  const model = await getChatModel({ vision: true, temperature: 0, maxTokens: 200 });
+  const model = await getVisionModel({ temperature: 0, maxTokens: 200 });
   const res = await model.invoke([
     new HumanMessage({
       content: [
@@ -179,7 +179,7 @@ export async function parsePaperPdf(source: Omit<SourcePaper, "pdfFile">, pdf: U
 
   // A paper is ~8k output tokens. Without a cap some gateways default max_tokens to the whole
   // context window and then reject the request, since the ~30k-token prompt no longer fits.
-  const model = await getChatModel({ vision: true, temperature: 0, maxTokens: 16_384 });
+  const model = await getVisionModel({ temperature: 0, maxTokens: 16_384 });
   const res = await model.invoke([new SystemMessage(SYSTEM), new HumanMessage({ content: content as never })]);
 
   let parsed: ParsedPaper;

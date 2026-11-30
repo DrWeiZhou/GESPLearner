@@ -8,9 +8,10 @@ const Body = z.object({
   baseUrl: z.httpUrl().max(300),
   apiKey: z.string().max(500).optional(),
   chatModel: z.string().trim().min(1).max(100),
+  chatFallbackModel: z.string().trim().max(100).optional(),
 });
 
-/** Admin only: send one tiny completion with the form's values before saving them. */
+/** Admin only: send one tiny completion per text model with the form's values before saving them. */
 export async function POST(req: Request) {
   try {
     await requireAdmin();
