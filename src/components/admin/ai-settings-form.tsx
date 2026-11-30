@@ -11,7 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { postJSON } from "@/lib/api";
-import type { AISettingsView } from "@/lib/ai/settings";
+import type { AISettingsView, AITestResult } from "@/lib/ai/settings";
 
 const SOURCE_LABEL: Record<AISettingsView["source"], string> = {
   database: "后台配置",
@@ -28,6 +28,7 @@ export function AISettingsForm({ settings }: { settings: AISettingsView }) {
     baseUrl: settings.baseUrl,
     apiKey: "",
     chatModel: settings.chatModel,
+    chatFallbackModel: settings.chatFallbackModel,
     visionModel: settings.visionModel,
     embeddingModel: settings.embeddingModel,
   });
@@ -50,18 +51,25 @@ export function AISettingsForm({ settings }: { settings: AISettingsView }) {
     if (!/^https?:\/\/\S+$/.test(form.baseUrl.trim())) return toast.error("请填写以 http(s):// 开头的接口地址"), false;
     if (![form.chatModel, form.visionModel, form.embeddingModel].every((m) => /^\S+$/.test(m.trim())))
       return toast.error("模型名不能为空或包含空格"), false;
+    if (/\s/.test(form.chatFallbackModel.trim())) return toast.error("模型名不能包含空格"), false;
     return true;
   };
 
   const test = () =>
     valid() &&
     run("test", async () => {
-      const r = await postJSON<{ latencyMs: number; reply: string }>("/api/settings/ai/test", {
+      const results = await postJSON<AITestResult[]>("/api/settings/ai/test", {
         baseUrl: form.baseUrl,
         apiKey: form.apiKey || undefined,
         chatModel: form.chatModel,
+        chatFallbackModel: form.chatFallbackModel || undefined,
       });
-      toast.success(`连接成功（${r.latencyMs} ms）：模型回复「${r.reply || "（空）"}」`);
+      const [main, fallback] = results;
+      const line = (label: string, r: AITestResult) =>
+        r.ok ? `${label}正常（${r.latencyMs} ms）：回复「${r.reply || "（空）"}」` : `${label}失败：${r.reply}`;
+      const description = fallback ? line("备用模型", fallback) : undefined;
+      if (main.ok && (!fallback || fallback.ok)) toast.success(line("讲解模型", main), { description });
+      else toast.warning(line("讲解模型", main), { description });
     });
 
   const save = () =>
@@ -144,10 +152,21 @@ export function AISettingsForm({ settings }: { settings: AISettingsView }) {
             <Input id="ai-chat" value={form.chatModel} onChange={set("chatModel")} spellCheck={false} />
           </div>
           <div className="space-y-1.5">
+            <Label htmlFor="ai-chat-fallback">讲解备用模型（可选）</Label>
+            <Input
+              id="ai-chat-fallback"
+              value={form.chatFallbackModel}
+              onChange={set("chatFallbackModel")}
+              placeholder="留空则不启用"
+              spellCheck={false}
+            />
+            <p className="text-xs text-muted-foreground">讲解模型连续 2 次没回复时自动改用这个模型。</p>
+          </div>
+          <div className="space-y-1.5">
             <Label htmlFor="ai-vision">视觉模型（解析试卷）</Label>
             <Input id="ai-vision" value={form.visionModel} onChange={set("visionModel")} spellCheck={false} />
           </div>
-          <div className="space-y-1.5 sm:col-span-2">
+          <div className="space-y-1.5">
             <Label htmlFor="ai-embedding">向量模型</Label>
             <Input id="ai-embedding" value={form.embeddingModel} onChange={set("embeddingModel")} spellCheck={false} />
             <p className="text-xs text-muted-foreground">

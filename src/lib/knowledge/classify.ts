@@ -3,7 +3,7 @@ import { inArray } from "drizzle-orm";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { getDb, isDatabaseConfigured } from "@/db";
 import { questionKnowledge } from "@/db/schema";
-import { getChatModel, loadAIConfig } from "@/lib/ai/model";
+import { getTextModel, loadAIConfig } from "@/lib/ai/model";
 import { getAnswerKeys, getQuestion } from "@/lib/content";
 import { QUESTION_TYPE_LABEL } from "@/lib/format";
 import { extractJSON } from "@/lib/papers/parse";
@@ -100,7 +100,7 @@ export async function classifyQuestion(questionId: string): Promise<Verdict | nu
   if (points.length === 0) throw new Error(`C++ ${LEVEL_NAMES[found.paper.level]} 的考试大纲尚未导入`);
 
   const key = (await getAnswerKeys([questionId])).get(questionId);
-  const model = await getChatModel({ temperature: 0, maxTokens: 300 });
+  const model = await getTextModel({ temperature: 0, maxTokens: 300 });
   const res = await model.invoke(
     buildClassifyMessages({
       level: found.paper.level,

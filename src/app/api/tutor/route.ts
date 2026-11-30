@@ -4,12 +4,13 @@ import { createUIMessageStreamResponse, type UIMessage } from "ai";
 import { z } from "zod";
 import { errorResponse, HttpError, requireUserIfConfigured } from "@/lib/auth";
 import { getAnswerKeys, getQuestion, getSimilarQuestions } from "@/lib/content";
-import { getChatModel } from "@/lib/ai/model";
+import { ModelUnavailableError, streamTextModel } from "@/lib/ai/model";
 import { buildObjectiveMessages, buildProgrammingMessages, relatedQuestionsBlock } from "@/lib/ai/prompts";
 import { saveChat } from "@/lib/records";
 import type { JudgeResult } from "@/lib/types";
 
-export const maxDuration = 60;
+// Room for the main model's two tries, the fallback's, and then the reply itself.
+export const maxDuration = 120;
 
 const Body = z.object({
   questionId: z.string(),
@@ -69,7 +70,7 @@ export async function POST(req: Request) {
       ...history,
     ];
 
-    const stream = await (await getChatModel()).stream(lcMessages);
+    const { stream } = await streamTextModel(lcMessages, { signal: req.signal });
 
     return createUIMessageStreamResponse({
       stream: toUIMessageStream(stream, {
@@ -84,6 +85,11 @@ export async function POST(req: Request) {
       }),
     });
   } catch (err) {
+    if (err instanceof ModelUnavailableError) {
+      console.error(err.message);
+      const hint = err.tried.length > 1 ? "讲解模型和备用模型都没有回复" : "讲解模型没有回复";
+      return errorResponse(new HttpError(503, `AI 讲解暂时不可用（${hint}），请稍后再试`));
+    }
     return errorResponse(err);
   }
 }
