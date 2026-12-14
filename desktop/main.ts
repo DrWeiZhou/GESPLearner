@@ -222,7 +222,8 @@ function createMainWindow() {
     minHeight: 640,
     show: false,
     title: APP_TITLE,
-    autoHideMenuBar: !isMac,
+    // Always visible on Windows: hidden behind Alt, nobody found「帮助 → 检查更新…」.
+    autoHideMenuBar: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#0b0b0f" : "#ffffff",
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
   });
