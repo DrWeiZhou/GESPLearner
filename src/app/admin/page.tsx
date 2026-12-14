@@ -51,12 +51,15 @@ async function Settings() {
   const ai = await getAISettingsView();
   const syllabi = await importedSyllabusLevels();
   const users = await listUsers();
+  // The forms copy their props into state once; keying them on what they show
+  // remounts them when it changes (e.g. after 导入配置), instead of leaving stale
+  // values that a later 保存 would write back.
   return (
     <div className="space-y-6">
       <PaperUpdateCard />
       <SyllabusUpdateCard imported={syllabi.map((s) => ({ level: s.level, points: s.points }))} />
-      <CoinRateForm rate={rate} />
-      <AISettingsForm settings={ai} />
+      <CoinRateForm key={rate} rate={rate} />
+      <AISettingsForm key={ai.updatedAt ?? ai.source} settings={ai} />
       <SettingsTransferCard />
       <UserTable users={users} currentUserId={user.id} />
     </div>
