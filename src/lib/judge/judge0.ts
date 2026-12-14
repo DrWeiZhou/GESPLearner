@@ -1,4 +1,5 @@
 import "server-only";
+import { HttpError } from "@/lib/auth";
 import type { RunResult } from "@/lib/types";
 import type { CodeRunner, RunLimits } from "./types";
 
@@ -40,20 +41,28 @@ function headers(): Record<string, string> {
 
 async function runOnce(code: string, stdin: string, limits: RunLimits): Promise<RunResult> {
   const base = process.env.JUDGE0_URL!.replace(/\/$/, "");
-  const res = await fetch(`${base}/submissions?base64_encoded=true&wait=true`, {
-    method: "POST",
-    headers: headers(),
-    body: JSON.stringify({
-      source_code: b64(code),
-      stdin: b64(stdin),
-      language_id: Number(process.env.JUDGE0_CPP_LANGUAGE_ID ?? 54),
-      compiler_options: process.env.JUDGE0_COMPILER_OPTIONS ?? "-O2 -std=c++14",
-      cpu_time_limit: Math.min(limits.timeLimitMs / 1000, 15),
-      wall_time_limit: Math.min((limits.timeLimitMs / 1000) * 3, 20),
-      memory_limit: Math.min(limits.memoryLimitMb * 1024, MAX_MEMORY_KB),
-    }),
-    signal: AbortSignal.timeout(60_000),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${base}/submissions?base64_encoded=true&wait=true`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({
+        source_code: b64(code),
+        stdin: b64(stdin),
+        language_id: Number(process.env.JUDGE0_CPP_LANGUAGE_ID ?? 54),
+        compiler_options: process.env.JUDGE0_COMPILER_OPTIONS ?? "-O2 -std=c++14",
+        cpu_time_limit: Math.min(limits.timeLimitMs / 1000, 15),
+        wall_time_limit: Math.min((limits.timeLimitMs / 1000) * 3, 20),
+        memory_limit: Math.min(limits.memoryLimitMb * 1024, MAX_MEMORY_KB),
+      }),
+      signal: AbortSignal.timeout(60_000),
+    });
+  } catch (err) {
+    // Network failure or timeout: the student's code is fine, the judge is not.
+    console.error("Judge0 request failed:", err);
+    const timedOut = err instanceof Error && err.name === "TimeoutError";
+    throw new HttpError(503, timedOut ? "代码评测服务响应超时，请稍后再试" : "无法连接代码评测服务，请稍后再试");
+  }
   if (!res.ok) {
     return {
       status: "SE",

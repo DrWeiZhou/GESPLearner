@@ -1,4 +1,5 @@
 import "server-only";
+import { HttpError } from "@/lib/auth";
 import type { CaseResult, JudgeResult, RunResult, Verdict } from "@/lib/types";
 import type { TestCase } from "@/lib/content";
 import { judge0Runner } from "./judge0";
@@ -7,18 +8,19 @@ import type { CodeRunner, RunLimits } from "./types";
 
 export type { RunLimits };
 
+/** Misconfiguration is reported as 503 with its message, not as a generic 500. */
 export function getRunner(): CodeRunner {
   const provider = process.env.JUDGE_PROVIDER ?? (process.env.JUDGE0_URL ? "judge0" : "none");
   if (provider === "judge0") {
-    if (!process.env.JUDGE0_URL) throw new Error("JUDGE0_URL 未配置");
+    if (!process.env.JUDGE0_URL) throw new HttpError(503, "JUDGE0_URL 未配置");
     return judge0Runner;
   }
   if (provider === "local") {
     if (process.env.NODE_ENV === "production" && process.env.ALLOW_LOCAL_JUDGE !== "1")
-      throw new Error("本地评测仅限开发环境使用");
+      throw new HttpError(503, "本地评测仅限开发环境使用");
     return localRunner;
   }
-  throw new Error("未配置代码评测服务：请设置 JUDGE0_URL（或开发时 JUDGE_PROVIDER=local）");
+  throw new HttpError(503, "未配置代码评测服务：请设置 JUDGE0_URL（或开发时 JUDGE_PROVIDER=local）");
 }
 
 export const MAX_CODE_LENGTH = 64 * 1024;
