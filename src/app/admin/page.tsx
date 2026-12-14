@@ -6,6 +6,7 @@ import { CoinRateForm } from "@/components/admin/coin-rate-form";
 import { EmbeddingsCard } from "@/components/admin/embeddings-card";
 import { JudgeSettingsForm } from "@/components/admin/judge-settings-form";
 import { PaperUpdateCard } from "@/components/admin/paper-update-card";
+import { SettingsTransferCard } from "@/components/admin/settings-transfer-card";
 import { SyllabusUpdateCard } from "@/components/admin/syllabus-card";
 import { UserTable } from "@/components/admin/user-table";
 import { RequireLogin } from "@/components/common/require-login";
@@ -68,6 +69,7 @@ async function Settings() {
       <CoinRateForm rate={rate} />
       <AISettingsForm settings={ai} />
       <JudgeSettingsForm settings={judge} />
+      <SettingsTransferCard desktop />
       <EmbeddingsCard initial={{ total: all.n, embedded: embedded.n, remaining: all.n - embedded.n }} />
       <BackupCard initial={listBackups()} folder={backupDir()} />
       <UserTable users={users} currentUserId={user.id} />
