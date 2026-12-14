@@ -12,7 +12,7 @@ import type { BackupFile } from "@/lib/backup";
 
 const size = (n: number) => (n > 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);
 
-const KIND: Record<string, string> = { auto: "自动", restore: "恢复前" };
+const KIND: Record<string, string> = { auto: "自动", restore: "恢复前", upgrade: "升级前" };
 const kindOf = (name: string) => KIND[/-([a-z]+)\.db$/.exec(name)?.[1] ?? ""] ?? "手动";
 
 /**

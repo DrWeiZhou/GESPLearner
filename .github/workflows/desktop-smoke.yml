@@ -11,6 +11,10 @@ on:
       tag:
         description: 要测试的发布版本（tag，如 v1.0.0）
         required: true
+      github_check:
+        description: 另外检查装好的程序能否从 GitHub 正式发布里查到这个版本（发布之后再跑）
+        type: boolean
+        default: false
 
 permissions:
   contents: write # draft releases are only visible with write access
@@ -59,3 +63,16 @@ jobs:
           Get-Content smoke.out -Encoding utf8
           Get-Content smoke.err -Encoding utf8
           exit $p.ExitCode
+
+      # The installer kills every GESPLearner.exe and overwrites it, so this test
+      # runs on the runner's own Node rather than the app's Electron.
+      - name: 自动升级端到端测试
+        shell: pwsh
+        run: node desktop\update-smoke.cjs "$env:INSTALL_DIR" setup.exe
+
+      - name: 从 GitHub 检查更新
+        if: ${{ inputs.github_check }}
+        shell: pwsh
+        run: |
+          $version = $env:TAG.TrimStart('v')
+          node desktop\update-smoke.cjs "$env:INSTALL_DIR" --github $version

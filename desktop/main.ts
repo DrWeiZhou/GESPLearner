@@ -10,10 +10,11 @@
  *   resources/server/      standalone server + .next/static + public + data + drizzle
  *   resources/toolchain/   Windows only: w64devkit GCC for compiling C++
  */
-import { existsSync, mkdirSync, renameSync, statSync, createWriteStream, type WriteStream } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, createWriteStream, writeFileSync, type WriteStream } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { app, BrowserWindow, dialog, Menu, nativeTheme, shell, utilityProcess, type MenuItemConstructorOptions, type UtilityProcess } from "electron";
+import { checkForUpdates, getSettings as getUpdateSettings, initUpdater, setAutoCheck, startAutoCheck, updatesSupported } from "./updater";
 
 const APP_TITLE = "GESP 备考助手";
 /** Fixed so that localStorage (code drafts are kept there) survives restarts; it is per origin, port included. */
@@ -43,6 +44,18 @@ const toolchainDir = () => path.join(resourceDir(), "toolchain", "w64devkit");
 const dataDir = () => app.getPath("userData");
 const logDir = () => path.join(dataDir(), "logs");
 const logFile = () => path.join(logDir(), "server.log");
+const dbFile = () => path.join(dataDir(), "gesp.db");
+/** The version that last started successfully: a change means this run is an upgrade. */
+const lastVersionFile = () => path.join(dataDir(), "last-version");
+
+function previousVersion() {
+  try {
+    return readFileSync(lastVersionFile(), "utf8").trim();
+  } catch {
+    // Not written before v1.2.0: an existing database means an upgrade from an older version.
+    return existsSync(dbFile()) ? "1.1.0 或更早" : "";
+  }
+}
 
 function openLog() {
   mkdirSync(logDir(), { recursive: true });
@@ -86,9 +99,12 @@ function serverEnv(port: number): Record<string, string> {
     NEXT_TELEMETRY_DISABLED: "1",
     GESP_DESKTOP: "1",
     GESP_AUTO_BACKUP: "1",
-    GESP_DB_PATH: path.join(dataDir(), "gesp.db"),
+    GESP_DB_PATH: dbFile(),
     JUDGE_PROVIDER: "local",
   });
+  // Upgraded since the last run: the server backs the database up before migrating it.
+  const previous = previousVersion();
+  if (previous && previous !== app.getVersion() && existsSync(dbFile())) env.GESP_UPGRADE_FROM = previous;
   if (existsSync(toolchainDir())) env.GESP_TOOLCHAIN_DIR = toolchainDir();
   return env;
 }
@@ -294,6 +310,15 @@ function buildMenu() {
         { label: "GESP 官网 · 真题及解析", click: () => void shell.openExternal("https://gesp.ccf.org.cn/101/1010/index.html") },
         { label: "项目主页", click: () => void shell.openExternal("https://github.com/DrWeiZhou/GESPLearner") },
         { type: "separator" },
+        { label: "检查更新…", enabled: updatesSupported(), click: () => void checkForUpdates(true) },
+        {
+          label: "自动检查更新",
+          type: "checkbox",
+          enabled: updatesSupported(),
+          checked: getUpdateSettings().autoCheck,
+          click: (item) => setAutoCheck(item.checked),
+        },
+        { type: "separator" },
         {
           label: `关于 ${APP_TITLE}`,
           click: () =>
@@ -323,12 +348,15 @@ app.on("before-quit", stopServer);
 process.on("exit", stopServer);
 
 app.whenReady().then(async () => {
+  initUpdater({ appTitle: APP_TITLE, logDir, dataDir, window: () => mainWindow, onSettingsChanged: buildMenu });
   buildMenu();
   showSplash();
   try {
     await startServer();
     await waitForServer();
+    writeFileSync(lastVersionFile(), app.getVersion());
     createMainWindow();
+    startAutoCheck();
   } catch (err) {
     splash?.destroy();
     const { response } = await dialog.showMessageBox({

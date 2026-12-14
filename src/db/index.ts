@@ -1,10 +1,10 @@
 import "server-only";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { BetterSQLiteSession } from "drizzle-orm/better-sqlite3/session";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { BaseSQLiteDatabase, SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
-import { backupDirFor, dailyBackup } from "./backups";
+import { backupDirFor, dailyBackup, writeBackup } from "./backups";
 import { bootstrapContent } from "./bootstrap";
 import { SqliteClient, type RunResult } from "./sqlite";
 import * as schema from "./schema";
@@ -60,7 +60,18 @@ function open(file: string) {
  */
 export function getDb(): DB {
   if (!globalForDb.__gespDb) {
+    const existed = existsSync(dbPath());
     const { client, db } = open(dbPath());
+    // The desktop shell sets GESP_UPGRADE_FROM on the first start of a new version:
+    // keep a copy of the database as the old version left it, before migrating it.
+    if (existed && process.env.GESP_UPGRADE_FROM) {
+      try {
+        const b = writeBackup(client, backupDirFor(dbPath()), "upgrade");
+        console.log(`从 v${process.env.GESP_UPGRADE_FROM} 升级，已备份数据：${b.name}`);
+      } catch (err) {
+        console.error("升级前备份失败：", err);
+      }
+    }
     migrate(db as never, { migrationsFolder: path.join(/*turbopackIgnore: true*/ contentDir(), "drizzle") });
     globalForDb.__gespClient = client;
     globalForDb.__gespDb = db;

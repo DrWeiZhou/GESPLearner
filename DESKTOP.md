@@ -18,6 +18,22 @@ Windows 安装包（`.exe`）与 macOS 磁盘映像（`.dmg`）。程序仍然�
 | 8 | 编辑器 | Monaco 原本从 jsDelivr CDN 加载，改为随程序打包的本地副本，离线可用 |
 | 9 | 备份 | `pg_dump` 改为 `VACUUM INTO`：每天首次启动自动备份（保留 30 份），后台可「立即备份」「下载」「从备份恢复」 |
 | 10 | 打包发布 | `bun run desktop:build`：建构建用数据库 → `next build`（standalone）→ 组装服务目录 → esbuild 编译主进程 → electron-builder 产出 `dmg`（arm64 / x64）与 NSIS `exe`（x64）→ GitHub Releases |
+| 11 | 自动升级 | 见下节：Windows 用 `electron-updater` 从 GitHub Releases 下载并静默安装；macOS 提示并打开下载 |
+
+## 自动升级（v1.2.0 起）
+
+程序启动后自动到 GitHub Releases（`DrWeiZhou/GESPLearner`，只看正式发布，草稿与预发布不算）检查新版本，也可以在菜单「帮助 → 检查更新…」手动检查。
+
+| 平台 | 做法 |
+| --- | --- |
+| Windows | `electron-updater` 的 `NsisUpdater`（打进 `main.cjs`，不是运行时依赖）。发现新版本 → 提示「下载并安装 / 稍后 / 跳过此版本」→ 后台下载（任务栏显示进度，校验 `latest.yml` 里的 SHA-512）→ 提示「立即重启并升级 / 退出时再装」。安装是静默覆盖安装到原目录，完成后自动重新打开。没有代码签名证书，所以 `app-update.yml` 不写 `publisherName`，不做签名校验 |
+| macOS | 没有 Apple 开发者证书，Squirrel.Mac 不接受 ad-hoc 签名的更新包，因此只做**检查**：调 GitHub API 取最新正式版，有新版本时提示并用浏览器下载对应芯片的 `.dmg` |
+
+- **检查时机**：主窗口出现 10 秒后检查一次，之后每 6 小时一次；菜单「帮助 → 自动检查更新」可关闭。自动检查失败（国内网络连不上 GitHub 很常见）只写日志 `<数据目录>/logs/updater.log`，不打扰；手动检查失败才弹窗，并提供「打开下载页」。
+- **设置**：`<数据目录>/update.json`（`autoCheck`、`skippedVersion`）。跳过某个版本后自动检查不再提示它，手动检查仍会提示。
+- **升级前备份**：主进程记录上次运行的版本（`<数据目录>/last-version`）；版本变化且已有数据库时，给服务进程传 `GESP_UPGRADE_FROM`，服务在**执行迁移之前**先 `VACUUM INTO` 一份 `gesp-…-upgrade.db`（后台「数据备份」里显示为「升级前」）。
+- **发布产物**：electron-builder 配了 `publish: github`（只为生成 `app-update.yml` 与 `latest.yml`，构建仍是 `--publish never`）。发布时除了三个安装包，还要上传 `latest.yml` 和 `…-win-x64-setup.exe.blockmap`（差量下载用）。
+- **测试开关**：`GESP_UPDATE_URL` 把 Windows 的更新源换成一个普通 HTTP 目录（`generic` provider）；`GESP_UPDATE_UNATTENDED=1` 时不弹任何对话框，发现即下载并静默安装。只给 `desktop/update-smoke.cjs` 用：CI 在 Windows 上装好程序后，用本地 HTTP 服务伪造一个 99.0.0 版本（就是同一个安装包），验证「检查 → 下载 → 校验 → 退出 → 静默安装 → 自动重启」整条链路。
 
 ## 运行时结构
 
@@ -86,10 +102,13 @@ Windows 上 MinGW 工具链只认 ANSI 路径，而中国用户的用户名常�
   C++ 运行（`bits/stdc++.h` + 一百万层递归，验证 Windows 上的 256 MB 栈）、编译错误、提交参考程序得 AC、客观题判分与金币、
   手动与每日自动备份、GUI 程序自行拉起服务。数据目录与临时目录的路径都带中文。
 - `.github/workflows/desktop-smoke.yml`：在 GitHub 的 Windows 机器上下载发布里的安装包，静默安装到 `C:\测试\GESP备考助手`，再跑上面的冒烟测试。
-  推送 `v*` 标签时自动运行，也可手动指定版本。
+  推送 `v*` 标签时自动运行，也可手动指定版本。之后用系统 Node 跑 `desktop/update-smoke.cjs` 做自动升级的端到端测试（见上文「自动升级」）；
+  正式发布后可手动运行并勾选 `github_check`，确认装好的程序能从真实的 GitHub 发布里查到这个版本。
+- **发布流程**：`bun run desktop:build --mac --win` → 建草稿发布，上传三个安装包 + `latest.yml` + `…-win-x64-setup.exe.blockmap` →
+  推 `v*` 标签触发上面的 Windows 测试 → 通过后发布草稿 → `gh workflow run desktop-smoke.yml --ref desktop -f tag=vX -f github_check=true`。
 
 ## 已知限制
 
 - 没有代码签名证书：Windows 首次运行会有 SmartScreen 提示，macOS 需要在「隐私与安全性」里允许一次（README 有说明）。
 - 本机评测按墙钟时间计时、不限制内存，是真实评测机的近似；需要严格评测时在「代码评测」里改用 Judge0。
-- 程序不自动更新，新版本到 Releases 下载覆盖安装即可，数据目录不受影响。
+- macOS 只能提示新版本、由用户自己下载 `.dmg` 替换（没有开发者证书就无法自动安装）；v1.1.0 及更早的版本没有升级检查，要手动装一次 v1.2.0。

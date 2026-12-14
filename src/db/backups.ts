@@ -32,7 +32,7 @@ export function listBackupFiles(dir: string): BackupFile[] {
 }
 
 /** `VACUUM INTO` writes a consistent, compacted copy while the app keeps running. */
-export function writeBackup(client: SqliteClient, dir: string, tag?: "auto" | "restore"): BackupFile {
+export function writeBackup(client: SqliteClient, dir: string, tag?: "auto" | "restore" | "upgrade"): BackupFile {
   mkdirSync(dir, { recursive: true });
   const name = `gesp-${stamp()}${tag ? `-${tag}` : ""}.db`;
   const file = path.join(dir, name);

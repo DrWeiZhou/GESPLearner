@@ -43,6 +43,11 @@ module.exports = {
     { from: at("dist-desktop/server/node_modules"), to: "server/node_modules", filter: ["**/*"] },
   ],
 
+  // Only so that electron-builder writes resources/app-update.yml and latest.yml for
+  // electron-updater (desktop/updater.ts); the build itself runs with --publish never
+  // and the release is uploaded by hand (see DESKTOP.md).
+  publish: [{ provider: "github", owner: "DrWeiZhou", repo: "GESPLearner", releaseType: "release" }],
+
   mac: {
     target: [{ target: "dmg", arch: ["arm64", "x64"] }],
     category: "public.app-category.education",

@@ -1,6 +1,6 @@
 {
   "name": "gesp-learner",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "scripts": {
     "dev": "node scripts/desktop/copy-monaco.mjs && next dev",
@@ -67,6 +67,7 @@
     "drizzle-kit": "^0.31.11",
     "electron": "45.2.1",
     "electron-builder": "26.18.0",
+    "electron-updater": "^6.8.11",
     "esbuild": "^0.28.2",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",

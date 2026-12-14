@@ -314,5 +314,6 @@ if (args.has("--dev")) {
   if (wantWin) electronBuilder("--win", ["x64"]);
   const release = path.join(DIST, "release");
   console.log("\n✓ 完成：");
-  for (const f of readdirSync(release)) if (/\.(dmg|exe)$/.test(f)) console.log(`  ${path.join(release, f)}`);
+  // latest.yml and the .blockmap are what installed Windows apps update from (desktop/updater.ts).
+  for (const f of readdirSync(release)) if (/\.(dmg|exe)$|\.exe\.blockmap$|^latest\.yml$/.test(f)) console.log(`  ${path.join(release, f)}`);
 }
