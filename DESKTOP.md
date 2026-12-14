@@ -19,6 +19,7 @@ Windows 安装包（`.exe`）与 macOS 磁盘映像（`.dmg`）。程序仍然�
 | 9 | 备份 | `pg_dump` 改为 `VACUUM INTO`：每天首次启动自动备份（保留 30 份），后台可「立即备份」「下载」「从备份恢复」 |
 | 10 | 打包发布 | `bun run desktop:build`：建构建用数据库 → `next build`（standalone）→ 组装服务目录 → esbuild 编译主进程 → electron-builder 产出 `dmg`（arm64 / x64）与 NSIS `exe`（x64）→ GitHub Releases |
 | 11 | 自动升级 | 见下节：Windows 用 `electron-updater` 从 GitHub Releases 下载并静默安装；macOS 提示并打开下载 |
+| 12 | 配置导出 / 导入 | 后台「配置导出 / 导入」：金币比例、大模型设置、代码评测设置存成一个 JSON（`src/lib/settings-transfer.ts`），与网页版同一格式、可互相导入。API key 默认不导出，勾选后以明文写入；导入时用本机的 `secret.key` 重新加密；本机不存在的编译器路径改为自动检测 |
 
 ## 自动升级（v1.2.0 起）
 
