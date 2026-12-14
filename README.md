@@ -10,7 +10,7 @@
 | 一键更新题库 | 管理员在 `/admin` 一键检查官网是否有新的考试，自动下载 PDF、用视觉模型解析、校验后发布（见下文「更新题库」） |
 | 逐题练习 | 客观题即时判分、显示正确答案；编程题进入在线 IDE |
 | 模拟考试 | 按真实时长（120 分钟）限时作答，倒计时结束自动交卷，交卷后生成成绩报告与逐题回顾 |
-| 在线评测 | Monaco 编辑器 + Judge0：自测运行（自定义输入）与提交评测（样例 + 隐藏测试点），返回每个测试点的判定、用时与差异 |
+| 在线评测 | Monaco 编辑器 + Vercel Sandbox（或 Judge0）：自测运行（自定义输入）与提交评测（样例 + 隐藏测试点），返回每个测试点的判定、用时与差异 |
 | AI 讲解 | 结合学生的作答/代码/评测结果讲解错因，可继续追问；编程题默认只给诊断与提示，不直接给出完整答案 |
 | 考试大纲 | 每个级别附官方《编程能力等级认证标准》：大模型解析大纲 PDF，整理成「知识块 / 知识点」清单，并链接官方原版 PDF |
 | 错题本 / 学习报告 | 错题自动收录并由大模型判定考查的大纲知识点，**按知识点分组**展示（错得最多的排在最前）、重做答对后标记已掌握、各级别正确率、模拟考试成绩趋势 |
@@ -24,7 +24,7 @@
 - **Supabase**：Postgres（+ pgvector）。账号为应用自建，不使用 Supabase Auth
 - **Drizzle ORM** + drizzle-kit 迁移
 - **Vercel AI SDK**（`useChat` 流式 UI）+ **LangChain**（`@ai-sdk/langchain` 适配器接入任意 OpenAI 兼容模型）
-- **Judge0** 代码评测（本地开发可用本机编译器）
+- **Vercel Sandbox** 代码评测（也支持 Judge0；本地开发可用本机编译器）
 - **Bun** 作为包管理与脚本运行时
 
 ## 快速开始
@@ -53,7 +53,9 @@ bun run dev
 | `ZAI_BASE_URL` / `ZAI_API_KEY` | 任意 OpenAI 兼容大模型接口（如智谱 `https://open.bigmodel.cn/api/paas/v4`）。也可以不设，改在 `/admin →「大模型设置」`填写，后台配置优先 |
 | `SETTINGS_SECRET` | 加密后台保存的 API key（至少 16 位，`openssl rand -base64 32` 生成）。未设置时后台不能保存大模型配置；更换后已保存的 key 需重新填写 |
 | `AI_MODEL` / `AI_VISION_MODEL` / `AI_EMBEDDING_MODEL` | 讲解模型 / 解析试卷的视觉模型 / 向量模型（默认 `glm-4.6`、`glm-4.5v`、`embedding-3`） |
-| `JUDGE0_URL`（+ `JUDGE0_RAPIDAPI_KEY` 或 `JUDGE0_AUTH_TOKEN`） | 代码评测服务 |
+| `VERCEL_SANDBOX_SNAPSHOT_ID` | 代码评测（线上默认）：Vercel Sandbox 快照，含 g++。用 `node --env-file=.env.vercel scripts/judge-snapshot.mts` 生成，见下文「代码评测」 |
+| `VERCEL_SANDBOX_REGION` / `VERCEL_SANDBOX_POOL` / `VERCEL_SANDBOX_IDLE_MS` | 沙箱区域（默认 `hnd1`，须与快照一致）/ 虚拟机数量（默认 1）/ 最后一次评测后保留运行多久（默认 5 分钟） |
+| `JUDGE0_URL`（+ `JUDGE0_RAPIDAPI_KEY` 或 `JUDGE0_AUTH_TOKEN`） | 代码评测的另一种选择：Judge0 服务 |
 | `JUDGE_PROVIDER=local` | 仅本地开发：直接用本机 `g++` 编译运行（**无沙箱，禁止用于公网部署**） |
 
 本地开发也可以用 Docker 起一套依赖：
@@ -212,7 +214,7 @@ src/
   db/                   Drizzle schema 与连接
   lib/
     ai/                 模型接入（LangChain）与讲解提示词
-    judge/              评测：judge0（生产）/ local（开发）
+    judge/              评测：vercel-sandbox（线上）/ judge0 / local（开发）
     content.ts          题库读取（公开接口不含答案）+ pgvector 相似题
     papers/             官网抓取、PDF 渲染、视觉模型解析、导入（脚本与「更新题库」共用）
     syllabus/           官方考试大纲：抓取、按级别切分、解析知识点、导入与读取
@@ -236,14 +238,36 @@ Supabase 侧的安全设置：建项目时关闭了「Automatically expose new t
 （`/rest/v1/questions` 等）会返回 **401 insufficient privileges**，答案表与测试数据不会外泄。
 
 Vercel 已配置的环境变量（Production + Preview）：`DATABASE_URL`（Transaction pooler，6543）、
-`NEXT_PUBLIC_SUPABASE_URL`、`NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`。
+`NEXT_PUBLIC_SUPABASE_URL`、`NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`、`VERCEL_SANDBOX_SNAPSHOT_ID`；
+Production 另有 `SETTINGS_SECRET`。项目在 Vercel 团队 `goodluck22` 下。
 
 **上线前仍需补充：**
 
 1. 大模型：设置 `SETTINGS_SECRET` 后在 `/admin` 填写，或直接设 `ZAI_BASE_URL` / `ZAI_API_KEY` —— 否则 AI 讲解接口返回「大模型未配置」。
-2. `JUDGE0_URL` —— 否则编程题评测返回「未配置代码评测服务」。
-   切勿在 Vercel 上设置 `JUDGE_PROVIDER=local`：那会在无沙箱的环境里编译运行任意代码。
-3. Supabase Auth → URL Configuration 里把 Site URL 设为线上域名，否则注册确认邮件里的链接会指回 localhost。
+2. Supabase Auth → URL Configuration 里把 Site URL 设为线上域名，否则注册确认邮件里的链接会指回 localhost。
+
+### 代码评测（Vercel Sandbox）
+
+线上用 [Vercel Sandbox](https://vercel.com/docs/vercel-sandbox)（Firecracker 微虚拟机）编译运行学生代码，
+实现在 `src/lib/judge/vercel-sandbox.ts`：
+
+- **复用虚拟机**：固定名字的持久化沙箱 `gesp-judge-0`，每次评测后再保留运行 `VERCEL_SANDBOX_IDLE_MS`（默认 5 分钟），
+  这期间的评测直接复用；空闲后自动停止并存快照，下次请求从快照恢复（比新建快）。
+- **隔离**：虚拟机禁止联网、不含任何密钥；每次评测用独立目录和临时用户，学生程序拿不到 sudo、看不到别人的代码和输入；
+  期望输出不进虚拟机，在服务端比对。时间（CPU 时间）、内存、输出大小、进程数都有限制。
+- **鉴权**：部署在 Vercel 上自动使用 OIDC，无需配置 token。
+- **费用**：Hobby 每月免费额度内不收费，超出后暂停到下个周期（不会扣费），见 [价格](https://vercel.com/docs/sandbox/pricing)。
+
+生成 / 更新快照（Ubuntu + g++ + 预编译的 `bits/stdc++.h`）：
+
+```bash
+vercel link && vercel env pull .env.vercel          # 取 VERCEL_OIDC_TOKEN，12 小时有效；别拉到 .env.local，会被覆盖
+node --env-file=.env.vercel scripts/judge-snapshot.mts   # 用 Node 跑，Bun 自带的 undici 与 SDK 不兼容
+vercel env add VERCEL_SANDBOX_SNAPSHOT_ID production    # 填上面输出的 ID，然后重新部署
+```
+
+更换快照后要删掉旧的 `gesp-judge-*` 沙箱（Vercel 控制台 → Sandboxes），它们会用新快照自动重建。
+切勿在 Vercel 上设置 `JUDGE_PROVIDER=local`：那会在无沙箱的环境里编译运行任意代码。
 
 ### MCP
 
