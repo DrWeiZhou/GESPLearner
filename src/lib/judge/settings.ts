@@ -81,7 +81,7 @@ export async function loadJudgeConfig(): Promise<JudgeConfig> {
       try {
         key = s.judge0Key ? open(s.judge0Key) : undefined;
       } catch {
-        throw new Error("后台保存的 Judge0 密钥无法解密，请在「系统设置 → 代码评测」重新填写");
+        throw new HttpError(503, "后台保存的 Judge0 密钥无法解密，请在「系统设置 → 代码评测」重新填写");
       }
       return { provider: "judge0", source: "database", url: s.judge0Url, ...keyHeaders(s.judge0Url, key), ...judge0Defaults() };
     }

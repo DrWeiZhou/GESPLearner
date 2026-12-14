@@ -1,4 +1,5 @@
 import "server-only";
+import { HttpError } from "@/lib/auth";
 import type { RunResult } from "@/lib/types";
 import type { Judge0Config } from "./settings";
 import type { CodeRunner, RunLimits } from "./types";
@@ -42,20 +43,33 @@ function headers(config: Judge0Config): Record<string, string> {
 
 async function runOnce(config: Judge0Config, code: string, stdin: string, limits: RunLimits): Promise<RunResult> {
   const base = config.url.replace(/\/$/, "");
-  const res = await fetch(`${base}/submissions?base64_encoded=true&wait=true`, {
-    method: "POST",
-    headers: headers(config),
-    body: JSON.stringify({
-      source_code: b64(code),
-      stdin: b64(stdin),
-      language_id: config.languageId,
-      compiler_options: config.compilerOptions,
-      cpu_time_limit: Math.min(limits.timeLimitMs / 1000, 15),
-      wall_time_limit: Math.min((limits.timeLimitMs / 1000) * 3, 20),
-      memory_limit: Math.min(limits.memoryLimitMb * 1024, MAX_MEMORY_KB),
-    }),
-    signal: AbortSignal.timeout(60_000),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${base}/submissions?base64_encoded=true&wait=true`, {
+      method: "POST",
+      headers: headers(config),
+      body: JSON.stringify({
+        source_code: b64(code),
+        stdin: b64(stdin),
+        language_id: config.languageId,
+        compiler_options: config.compilerOptions,
+        cpu_time_limit: Math.min(limits.timeLimitMs / 1000, 15),
+        wall_time_limit: Math.min((limits.timeLimitMs / 1000) * 3, 20),
+        memory_limit: Math.min(limits.memoryLimitMb * 1024, MAX_MEMORY_KB),
+      }),
+      signal: AbortSignal.timeout(60_000),
+    });
+  } catch (err) {
+    // Network failure or timeout: the student's code is fine, the judge is not.
+    console.error("Judge0 request failed:", err);
+    const timedOut = err instanceof Error && err.name === "TimeoutError";
+    throw new HttpError(
+      503,
+      timedOut
+        ? "代码评测服务响应超时，请稍后再试"
+        : "无法连接代码评测服务，请检查网络，或在「系统设置 → 代码评测」改用本机编译器",
+    );
+  }
   if (!res.ok) {
     return {
       status: "SE",

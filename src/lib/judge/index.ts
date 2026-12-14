@@ -1,4 +1,5 @@
 import "server-only";
+import { HttpError } from "@/lib/auth";
 import type { CaseResult, JudgeResult, RunResult, Verdict } from "@/lib/types";
 import type { TestCase } from "@/lib/content";
 import { judge0Runner } from "./judge0";
@@ -16,10 +17,11 @@ export type { RunLimits };
 const localAllowed = () =>
   process.env.GESP_DESKTOP === "1" || process.env.NODE_ENV !== "production" || process.env.ALLOW_LOCAL_JUDGE === "1";
 
+/** Misconfiguration is reported as 503 with its message, not as a generic 500. */
 export async function getRunner(): Promise<CodeRunner> {
   const config = await loadJudgeConfig();
   if (config.provider === "judge0") return judge0Runner(config);
-  if (!localAllowed()) throw new Error("本机评测只能在桌面版或开发环境中使用，请在「系统设置 → 代码评测」配置 Judge0");
+  if (!localAllowed()) throw new HttpError(503, "本机评测只能在桌面版或开发环境中使用，请在「系统设置 → 代码评测」配置 Judge0");
   return createLocalRunner(config.compilerPath);
 }
 
