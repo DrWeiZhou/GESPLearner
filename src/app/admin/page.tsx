@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { AISettingsForm } from "@/components/admin/ai-settings-form";
 import { CoinRateForm } from "@/components/admin/coin-rate-form";
 import { PaperUpdateCard } from "@/components/admin/paper-update-card";
+import { SettingsTransferCard } from "@/components/admin/settings-transfer-card";
 import { SyllabusUpdateCard } from "@/components/admin/syllabus-card";
 import { UserTable } from "@/components/admin/user-table";
 import { RequireLogin } from "@/components/common/require-login";
@@ -56,6 +57,7 @@ async function Settings() {
       <SyllabusUpdateCard imported={syllabi.map((s) => ({ level: s.level, points: s.points }))} />
       <CoinRateForm rate={rate} />
       <AISettingsForm settings={ai} />
+      <SettingsTransferCard />
       <UserTable users={users} currentUserId={user.id} />
     </div>
   );
