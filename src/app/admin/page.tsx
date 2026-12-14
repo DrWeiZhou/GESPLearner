@@ -62,13 +62,16 @@ async function Settings() {
   const users = await listUsers();
   const [all] = await getDb().select({ n: count() }).from(questions);
   const [embedded] = await getDb().select({ n: count() }).from(questions).where(isNotNull(questions.embedding));
+  // The forms copy their props into state once; keying them on what they show
+  // remounts them when it changes (e.g. after 导入配置), instead of leaving stale
+  // values that a later 保存 would write back.
   return (
     <div className="space-y-6">
       <PaperUpdateCard />
       <SyllabusUpdateCard imported={syllabi.map((s) => ({ level: s.level, points: s.points }))} />
-      <CoinRateForm rate={rate} />
-      <AISettingsForm settings={ai} />
-      <JudgeSettingsForm settings={judge} />
+      <CoinRateForm key={rate} rate={rate} />
+      <AISettingsForm key={ai.updatedAt ?? ai.source} settings={ai} />
+      <JudgeSettingsForm key={judge.updatedAt ?? judge.source} settings={judge} />
       <SettingsTransferCard desktop />
       <EmbeddingsCard initial={{ total: all.n, embedded: embedded.n, remaining: all.n - embedded.n }} />
       <BackupCard initial={listBackups()} folder={backupDir()} />
